@@ -195,7 +195,31 @@ def build_digest(repo_url: str, client: httpx.Client, budget: int = DIGEST_BUDGE
 
 {chr(10).join(file_sections)}
 """
-    return output.strip()
+    output = output.strip()
+    if len(output) > budget:
+        marker = "... [description truncated]"
+        description_start = output.index("\n\n> ") + len("\n\n> ")
+        description_end = description_start + len(desc)
+        description_limit = max(budget - (len(output) - len(desc)) - len(marker), 0)
+        shortened_desc = desc[:description_limit] + marker
+        output = output[:description_start] + shortened_desc + output[description_end:]
+
+        while len(output) > budget and file_sections:
+            removed_section = file_sections.pop()
+            if "\n> ⚠️ Could not fetch:" not in removed_section:
+                included -= 1
+            omitted = max(len(ranked) - included, 0)
+            budget_note = f", {omitted:,} omitted to fit {budget:,} chars" if omitted else ""
+            files_start = output.index("## Files (")
+            output = (
+                output[:files_start]
+                + f"## Files ({included:,} of {len(ranked):,} shown{budget_note})\n\n"
+                + "\n".join(file_sections)
+            ).strip()
+
+        if len(output) > budget:
+            output = output[: max(budget, 0)]
+    return output
 
 
 def fetch_github_repo(repo_url: str) -> str:

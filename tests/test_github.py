@@ -147,6 +147,27 @@ def test_digest_stays_within_budget():
         assert len(out) <= budget, f"{len(out)} exceeded {budget}"
 
 
+def test_long_repo_description_is_truncated_to_fit_budget():
+    payload = {"tree": _blobs("main.py")}
+    description = "x" * 20_000
+    meta = {
+        "default_branch": "main",
+        "stargazers_count": 3,
+        "language": "Python",
+        "description": description,
+    }
+    budget = 10_000
+
+    with _client(payload, meta=meta, file_text="print('hello') " * 20) as c:
+        out = tools.build_digest("https://github.com/o/r", c, budget=budget)
+
+    assert len(out) <= budget
+    assert "... [description truncated]" in out
+    assert "### `main.py`" in out
+    assert "print('hello')" in out
+    assert description not in out
+
+
 def test_a_bigger_budget_returns_more():
     small = _digest_within(10_000)
     large = _digest_within(40_000)
