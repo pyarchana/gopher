@@ -154,3 +154,10 @@ def test_language_bonus_needs_metadata():
 def test_an_unknown_language_changes_nothing():
     item = _f("src/thing.py")
     assert file_priority_score(item, {"language": "Brainfuck"}) == file_priority_score(item)
+
+
+def test_priority_directory_matching_is_case_insensitive():
+    lowercase = _f("src/utils.py")
+    uppercase = _f("Src/utils.py")
+
+    assert file_priority_score(lowercase) == file_priority_score(uppercase)
