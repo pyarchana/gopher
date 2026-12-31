@@ -177,7 +177,7 @@ def file_priority_score(item: dict, meta: dict | None = None) -> int:
     if name in PRIORITY_NAMES:
         score += 1000 // (1 + depth)
 
-    if any(p in PRIORITY_DIRS for p in parts):
+    if dirs & PRIORITY_DIRS:
         score += 300
 
     # Files in the repository's own language say more about it than its
