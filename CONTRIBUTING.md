@@ -8,6 +8,11 @@ The [SWOC issues](https://github.com/pyarchana/gopher/issues?q=is%3Aissue+is%3Ao
 `easy`, `medium` or `hard`. For a first patch, the
 [unassigned easy ones](https://github.com/pyarchana/gopher/issues?q=is%3Aissue+is%3Aopen+label%3Aswoc+label%3Aeasy+no%3Aassignee) are a good place to start.
 
+Request one issue at a time. Wait for your current request to be
+resolved or your assigned issue to be completed before picking up
+another. Posting assignment requests across multiple issues may
+result in a block.
+
 Check the comments as well as the assignee. Someone may have picked up
 the issue since you opened the page. Leave a comment and wait for it to
 be assigned to you before starting. If you have to drop it, a note on
