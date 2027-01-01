@@ -2,10 +2,89 @@
 
 import os
 import re
+import threading
+from collections import OrderedDict
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
 import httpx
+
+DEFAULT_FILE_CACHE_MAX_ENTRIES = 256
+DEFAULT_FILE_CACHE_MAX_CHARS = 8_000_000
+
+
+class FileContentCache:
+    """Thread-safe bounded in-memory LRU cache keyed by (owner, repo, blob SHA).
+
+    Stores only complete, successfully fetched file bodies so callers can
+    safely apply fresh per-call ``max_chars`` trimming and budget decisions.
+    """
+
+    def __init__(
+        self,
+        max_entries: int = DEFAULT_FILE_CACHE_MAX_ENTRIES,
+        max_chars: int = DEFAULT_FILE_CACHE_MAX_CHARS,
+    ) -> None:
+        self.max_entries = max(0, max_entries)
+        self.max_chars = max(0, max_chars)
+        self._entries: OrderedDict[tuple[str, str, str], str] = OrderedDict()
+        self._total_chars = 0
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _key(owner: str, repo: str, sha: str) -> tuple[str, str, str]:
+        return (owner.lower(), repo.lower(), sha)
+
+    def get(self, owner: str, repo: str, sha: str) -> str | None:
+        key = self._key(owner, repo, sha)
+        with self._lock:
+            value = self._entries.get(key)
+            if value is None:
+                return None
+            self._entries.move_to_end(key)
+            return value
+
+    def put(self, owner: str, repo: str, sha: str, content: str) -> None:
+        if not sha or self.max_entries == 0 or self.max_chars == 0:
+            return
+        if len(content) > self.max_chars:
+            return
+        key = self._key(owner, repo, sha)
+        with self._lock:
+            existing = self._entries.pop(key, None)
+            if existing is not None:
+                self._total_chars -= len(existing)
+            self._entries[key] = content
+            self._total_chars += len(content)
+            while len(self._entries) > self.max_entries or self._total_chars > self.max_chars:
+                _, evicted = self._entries.popitem(last=False)
+                self._total_chars -= len(evicted)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self._total_chars = 0
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+    @property
+    def total_chars(self) -> int:
+        with self._lock:
+            return self._total_chars
+
+
+FILE_CONTENT_CACHE = FileContentCache()
+
+
+def _trim_content(raw: str, max_chars: int | None) -> str:
+    if max_chars is not None and len(raw) > max_chars:
+        return (
+            raw[:max_chars]
+            + f"\n\n... [trimmed, showing first {max_chars:,} of {len(raw):,} chars]"
+        )
+    return raw
 
 
 class RepoTree(NamedTuple):
@@ -76,6 +155,8 @@ def fetch_file_content(
     client: httpx.Client,
     max_chars: int | None = None,
     expected_size: int | None = None,
+    sha: str | None = None,
+    cache: FileContentCache | None = FILE_CONTENT_CACHE,
 ) -> str:
     """Fetch one file, optionally trimmed to *max_chars*.
 
@@ -89,9 +170,19 @@ def fetch_file_content(
     returning "", because an empty string is exactly how a file used to
     vanish from a digest without anyone being told.
 
+    When *sha* and *cache* are provided, complete decoded file contents are
+    reused by ``(owner, repo, sha)``. Only full, non-error responses that
+    satisfy *expected_size* are cached; *max_chars* trimming is always
+    applied fresh on return so smaller or larger budgets remain accurate.
+
     Sizing is the caller's decision because only the caller knows how much
     of the digest budget is left.
     """
+    if sha and cache is not None:
+        cached = cache.get(owner, repo, sha)
+        if cached is not None:
+            return _trim_content(cached, max_chars)
+
     resp = client.get(
         f"https://api.github.com/repos/{owner}/{repo}/contents/{path}",
         headers=gh_headers(accept="application/vnd.github.raw"),
@@ -104,12 +195,11 @@ def fetch_file_content(
         )
 
     raw = resp.content.decode("utf-8", errors="replace")
-    if max_chars is not None and len(raw) > max_chars:
-        raw = (
-            raw[:max_chars]
-            + f"\n\n... [trimmed, showing first {max_chars:,} of {len(raw):,} chars]"
-        )
-    return raw
+    # Guard against caching truncated/incomplete bodies when tree reported size.
+    if sha and cache is not None and (expected_size is None or len(resp.content) == expected_size):
+        cache.put(owner, repo, sha, raw)
+
+    return _trim_content(raw, max_chars)
 
 
 class TreeRender(NamedTuple):
