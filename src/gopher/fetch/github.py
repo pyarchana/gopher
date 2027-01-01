@@ -21,7 +21,7 @@ class RepoTree(NamedTuple):
 def parse_repo_url(url: str) -> tuple[str, str]:
     """Extract owner and repo name from a GitHub URL."""
     url = url.rstrip("/")
-    m = re.search(r"github\.com[/:]([^/]+)/([^/\\.]+)", url)
+    m = re.search(r"github\.com[/:]([^/]+)/([^/\\]+)", url)
     if not m:
         raise ValueError(f"Cannot parse GitHub repo URL: {url}")
     return m.group(1), m.group(2).removesuffix(".git")
