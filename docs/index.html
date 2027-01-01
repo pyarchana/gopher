@@ -303,11 +303,12 @@ uv pip install -e ".[dev]"</code></pre>
 <section id="tools">
   <div class="wrap">
     <p class="label"><a href="#tools">[ TOOLS ]</a></p>
-    <h2>Ten tools</h2>
+    <h2>Eleven tools</h2>
     <table>
       <tr><th>Tool</th><th>What it does</th></tr>
       <tr><td><code>fetch_github_repo(repo_url)</code></td><td>Markdown digest of a public repo, tree plus top files</td></tr>
       <tr><td><code>search_context(query, limit)</code></td><td>Find facts whose key or value contains the query</td></tr>
+      <tr><td><code>semantic_search_context(query, limit)</code></td><td>Find facts related in meaning to the query. Optional, off by default</td></tr>
       <tr><td><code>read_context(prefix)</code></td><td>The whole store, or just one section</td></tr>
       <tr><td><code>update_context(key, value)</code></td><td>Set a value at a dot path</td></tr>
       <tr><td><code>delete_context_key(key)</code></td><td>Delete a key by dot path</td></tr>
@@ -323,7 +324,7 @@ uv pip install -e ".[dev]"</code></pre>
 <section id="config">
   <div class="wrap">
     <p class="label"><a href="#config">[ CONFIGURATION ]</a></p>
-    <h2>Four environment variables</h2>
+    <h2>Five environment variables</h2>
     <p>Read from a <code>.env</code> file in the project root, which the server loads on startup.</p>
     <table>
       <tr><th>Variable</th><th>Default</th><th>Purpose</th></tr>
@@ -331,6 +332,7 @@ uv pip install -e ".[dev]"</code></pre>
       <tr><td><code>GOPHER_DATA_DIR</code></td><td class="mono">./data</td><td>Where the store, diary and digest log live</td></tr>
       <tr><td><code>GOPHER_DIGEST_BUDGET</code></td><td class="mono">40000</td><td>Maximum characters one repo digest may return</td></tr>
       <tr><td><code>GOPHER_OLLAMA_MODEL</code></td><td class="mono">llama3.2</td><td>Model used for fact extraction</td></tr>
+      <tr><td><code>GOPHER_EMBED_MODEL</code></td><td class="mono">none</td><td>Embedding model for semantic search, such as <code>all-minilm</code>. Off when unset</td></tr>
     </table>
   </div>
 </section>

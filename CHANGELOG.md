@@ -3,6 +3,13 @@
 Notable changes, newest first. Versions follow [semver](https://semver.org),
 and `0.x` means the tool interface may still change between minor releases.
 
+## Unreleased
+
+- `semantic_search_context` ranks facts by meaning with a local Ollama embedding
+  model. Off unless `GOPHER_EMBED_MODEL` is set. `search_context` is unchanged.
+- `GOPHER_*` settings in `.env` now take effect. They were read before the file
+  was loaded, so only `GITHUB_TOKEN` worked from there.
+
 ## 0.1.0
 
 First release. Gopher is one MCP server exposing ten tools, merged from three
