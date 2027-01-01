@@ -166,6 +166,39 @@ def test_update_context_tool_reports_the_conflict(ctx):
     assert store.read_context_raw() == {"projects": "gopher"}
 
 
+# context key validation (#43)
+
+
+@pytest.mark.parametrize(
+    "key", ["", "   ", ".status", "projects.", "projects..status", "projects. \t.status"]
+)
+@pytest.mark.parametrize("operation", ["update", "delete"])
+def test_invalid_context_key_leaves_store_unchanged(ctx, key, operation):
+    # Even a malformed key already in the store must be left alone.
+    data = {"other": "keep"}
+    store.set_nested(data, key.split("."), "original")
+    store.write_context(data)
+    before = ctx.read_bytes()
+
+    with pytest.raises(ValueError, match=r"projects\.gopher\.status"):
+        if operation == "update":
+            tools.update_context(key, "changed")
+        else:
+            tools.delete_context_key(key)
+
+    assert ctx.read_bytes() == before
+
+
+def test_update_and_delete_nested_context_key(ctx):
+    store.write_context({"projects": {"gopher": {"owner": "Sam"}}})
+    key = "projects.gopher.status"
+    tools.update_context(key, "active")
+    assert store.read_context_raw()["projects"]["gopher"] == {"owner": "Sam", "status": "active"}
+
+    tools.delete_context_key(key)
+    assert store.read_context_raw() == {"projects": {"gopher": {"owner": "Sam"}}}
+
+
 # diary
 
 
