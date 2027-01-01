@@ -147,7 +147,11 @@ def flatten(obj: dict, prefix: str = "") -> list[tuple[str, str]]:
 
 
 def _preview(value: str, match_start: int | None = None, match_len: int = 0) -> str:
-    """Trim *value* to at most MAX_HIT_CHARS, centering around a match when given."""
+    """Trim *value* so its excerpt is at most MAX_HIT_CHARS, centering around a match.
+
+    The returned string can exceed MAX_HIT_CHARS once the omission markers
+    and total character count are included.
+    """
     if len(value) <= MAX_HIT_CHARS:
         return value
 
@@ -170,6 +174,38 @@ def _preview(value: str, match_start: int | None = None, match_len: int = 0) -> 
     return f"{prefix}{value[start:end]}{suffix} [{len(value):,} chars total]"
 
 
+def _find_case_insensitive(value: str, needle: str) -> tuple[int, int] | None:
+    """Find *needle* (already lowercased) in *value*.
+
+    Returns ``(start, length)`` in original-string coordinates, accounting for
+    Unicode lowercasing that changes string length (e.g. ``"İ".lower()`` is
+    ``"i\\u0307"``).
+    """
+    lowered = value.lower()
+    low_start = lowered.find(needle)
+    if low_start == -1:
+        return None
+    if len(lowered) == len(value):
+        return low_start, len(needle)
+
+    low_end = low_start + len(needle)
+    orig_start = None
+    orig_end = len(value)
+    pos = 0
+    for idx, ch in enumerate(value):
+        next_pos = pos + len(ch.lower())
+        if orig_start is None and next_pos > low_start:
+            orig_start = idx
+        if next_pos >= low_end:
+            orig_end = idx + 1
+            break
+        pos = next_pos
+
+    if orig_start is None:
+        return None
+    return orig_start, orig_end - orig_start
+
+
 def search(data: dict, query: str, limit: int) -> tuple[list[dict], int]:
     """Case-insensitive substring search over key paths and values.
 
@@ -188,11 +224,14 @@ def search(data: dict, query: str, limit: int) -> tuple[list[dict], int]:
     hits: list[dict] = []
     for path, value in flatten(data):
         in_key = needle in path.lower()
-        match_start = value.lower().find(needle)
-        in_value = match_start != -1
-        if not (in_key or in_value):
+        match = None if in_key else _find_case_insensitive(value, needle)
+        if not (in_key or match is not None):
             continue
-        shown = _preview(value, None if in_key else match_start, len(needle))
+        if match is None:
+            shown = _preview(value)
+        else:
+            match_start, match_len = match
+            shown = _preview(value, match_start, match_len)
         hits.append(
             {
                 "key": path,

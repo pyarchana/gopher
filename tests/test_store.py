@@ -376,6 +376,23 @@ def test_preview_preserves_original_casing():
     assert "MiXeDCaSeToken" in hits[0]["value"]
 
 
+def test_preview_centers_match_after_unicode_case_expansion():
+    # "İ" (U+0130, len 1) lowercases to "i\u0307" (len 2), shifting raw lowered
+    # offsets past the real match position.
+    value = ("İ" * 600) + "TARGET" + ("z" * 600)
+    hits, total = store.search({"note": value}, "target", limit=20)
+    preview = hits[0]["value"]
+
+    assert total == 1
+    assert preview.startswith("...")
+    assert preview.endswith(f"... [{len(value):,} chars total]")
+    assert "TARGET" in preview
+    excerpt = preview.removeprefix("...").split("... [")[0]
+    assert len(excerpt) == store.MAX_HIT_CHARS
+    match_pos = excerpt.index("TARGET")
+    assert abs((len(excerpt) - match_pos - len("TARGET")) - match_pos) <= 1
+
+
 def test_short_value_is_left_alone():
     value = "Short note with MixedCase needle."
     hits, total = store.search({"note": value}, "needle", limit=20)
