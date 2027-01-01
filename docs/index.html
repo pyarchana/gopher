@@ -303,12 +303,13 @@ uv pip install -e ".[dev]"</code></pre>
 <section id="tools">
   <div class="wrap">
     <p class="label"><a href="#tools">[ TOOLS ]</a></p>
-    <h2>Ten tools</h2>
+    <h2>Eleven tools</h2>
     <table>
       <tr><th>Tool</th><th>What it does</th></tr>
       <tr><td><code>fetch_github_repo(repo_url)</code></td><td>Markdown digest of a public repo, tree plus top files</td></tr>
       <tr><td><code>search_context(query, limit)</code></td><td>Find facts whose key or value contains the query</td></tr>
       <tr><td><code>read_context(prefix)</code></td><td>The whole store, or just one section</td></tr>
+      <tr><td><code>export_context(path)</code></td><td>One section as Markdown, for pasting into a pull request</td></tr>
       <tr><td><code>update_context(key, value)</code></td><td>Set a value at a dot path</td></tr>
       <tr><td><code>delete_context_key(key)</code></td><td>Delete a key by dot path</td></tr>
       <tr><td><code>log_diary(entry, tag)</code></td><td>Append a timestamped markdown entry</td></tr>

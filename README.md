@@ -26,7 +26,7 @@ Everything runs locally over stdio. Nothing leaves your machine except GitHub AP
 | `log_diary(entry, tag?)` | Append a timestamped Markdown entry |
 | `digest_transcript(transcript_path)` | Extract facts from a transcript, merge into the store |
 
-Five more cover reading, deleting and previewing. The full reference lives on
+Six more cover reading, deleting, exporting and previewing. The full reference lives on
 [the site](https://pyarchana.github.io/gopher/#tools), which is checked against the
 server by `tests/test_docs.py` so the two cannot drift apart.
 

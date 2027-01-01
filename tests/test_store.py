@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -371,3 +372,202 @@ def test_text_before_the_first_header_is_not_an_entry(diary):
     entries = store.split_entries(store.read_diary_raw())
     assert len(entries) == 1
     assert "preamble" not in entries[0]
+
+
+# markdown export (#42)
+
+
+def test_export_requires_a_path_before_the_store_is_read(ctx, monkeypatch):
+    store.write_context({"projects": {"gopher": {"status": "active"}}})
+
+    def exploded(*args, **kwargs):
+        raise AssertionError("the store must not be read without a path")
+
+    monkeypatch.setattr(tools, "read_context_raw", exploded)
+
+    for blank in ("", "   ", "\t", None):
+        with pytest.raises(ValueError) as error:
+            tools.export_context(blank)
+        assert "dot path is required" in str(error.value)
+
+
+def test_export_refuses_a_non_string_path(ctx):
+    with pytest.raises(ValueError) as error:
+        tools.export_context(None)
+
+    assert "dot path is required" in str(error.value)
+    assert "NoneType" in str(error.value)
+
+
+def test_export_refuses_a_path_with_an_empty_segment(ctx):
+    store.write_context({"projects": {"gopher": "active"}})
+
+    with pytest.raises(ValueError) as error:
+        tools.export_context("projects..gopher")
+
+    assert "empty segment" in str(error.value)
+
+
+def test_export_of_a_direct_leaf(ctx):
+    store.write_context({"projects": {"gopher": {"status": "active"}}})
+
+    assert tools.export_context("projects.gopher.status") == "- **status**: active"
+
+
+def test_export_keeps_unicode(ctx):
+    store.write_context({"notes": {"hindi": "नमस्ते दुनिया"}})
+
+    assert tools.export_context("notes") == "## notes\n\n- **hindi**: नमस्ते दुनिया"
+
+
+def test_export_exact_output_with_reverse_inserted_keys_and_a_prefix_sibling(ctx):
+    store.write_context(
+        {
+            "projects": {"zebra": "1", "alpha": {"y": "2", "b": "3"}},
+            "project": {"sneaky": "x"},
+        }
+    )
+
+    assert tools.export_context("projects") == (
+        "## projects\n\n- **zebra**: 1\n\n### alpha\n\n- **b**: 3\n- **y**: 2"
+    )
+
+
+def test_export_puts_a_sections_values_before_its_subsections(ctx):
+    store.write_context({"section": {"beta": "value", "alpha": {"inner": "x"}}})
+
+    assert tools.export_context("section") == (
+        "## section\n\n- **beta**: value\n\n### alpha\n\n- **inner**: x"
+    )
+
+
+def test_export_keeps_a_json_null_as_an_empty_value(ctx):
+    store.write_context({"notes": {"empty": None}})
+
+    assert tools.export_context("notes") == "## notes\n\n- **empty**:"
+
+
+def test_export_escapes_literal_markdown(ctx):
+    store.write_context({"notes": {"raw": "*raw* [link](x) a_b <b> |p| ~x~ &copy; #1"}})
+
+    assert tools.export_context("notes") == (
+        "## notes\n\n- **raw**: \\*raw\\* \\[link\\](x) a\\_b \\<b\\> \\|p\\| \\~x\\~ \\&copy; \\#1"
+    )
+
+
+def test_export_escapes_keys_too(ctx):
+    store.write_context({"notes": {"we*ird": "v"}})
+
+    assert tools.export_context("notes") == "## notes\n\n- **we\\*ird**: v"
+
+
+def test_export_renders_a_multiline_value_as_a_literal_code_block(ctx):
+    store.write_context(
+        {
+            "notes": {
+                "mixed": "safe\n# not a section\n- not a child\n1. ordered\n> quote\n&copy; entity\n```fence"
+            }
+        }
+    )
+
+    assert tools.export_context("notes") == (
+        "## notes\n"
+        "\n"
+        "- **mixed**:\n"
+        "  ````\n"
+        "  safe\n"
+        "  # not a section\n"
+        "  - not a child\n"
+        "  1. ordered\n"
+        "  > quote\n"
+        "  &copy; entity\n"
+        "  ```fence\n"
+        "  ````"
+    )
+
+
+def test_export_keeps_multiline_values_and_a_trailing_newline(ctx):
+    store.write_context({"notes": {"lines": "first\nsecond\n"}})
+
+    assert tools.export_context("notes") == (
+        "## notes\n\n- **lines**:\n  ```\n  first\n  second\n  \n  ```"
+    )
+
+
+def test_export_keeps_a_bare_carriage_return_inside_the_block(ctx):
+    store.write_context({"notes": {"cr": "a\nb\r- outside"}})
+
+    assert tools.export_context("notes") == (
+        "## notes\n\n- **cr**:\n  ```\n  a\n  b\n  - outside\n  ```"
+    )
+
+
+def test_export_flattens_a_crlf_in_a_key_to_one_space(ctx):
+    store.write_context({"notes": {"win\r\nkey": "v"}})
+
+    assert tools.export_context("notes") == "## notes\n\n- **win key**: v"
+
+
+def test_export_caps_heading_depth_at_six(ctx):
+    store.write_context({"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": "deep"}}}}}}}})
+
+    exported = tools.export_context("a")
+
+    assert "###### f" in exported
+    assert "####### " not in exported
+    assert exported.endswith("- **h**: deep")
+
+
+def test_export_flattens_a_newline_only_key_to_an_empty_name(ctx):
+    store.write_context({"notes": {"\n": "v"}})
+
+    assert tools.export_context("notes") == "## notes\n\n- ****: v"
+
+
+def test_export_keeps_a_crlf_value_inside_the_block(ctx):
+    store.write_context({"notes": {"crlf": "a\r\nb"}})
+
+    assert tools.export_context("notes") == ("## notes\n\n- **crlf**:\n  ```\n  a\n  b\n  ```")
+
+
+def test_export_keeps_a_cr_only_value_inside_the_block(ctx):
+    store.write_context({"notes": {"cr": "a\rb"}})
+
+    assert tools.export_context("notes") == ("## notes\n\n- **cr**:\n  ```\n  a\n  b\n  ```")
+
+
+def test_export_orders_sibling_subsections_and_spaces_them_once(ctx):
+    store.write_context({"section": {"zeta": {"k": "1"}, "alpha": {"k": "2"}}})
+
+    assert tools.export_context("section") == (
+        "## section\n\n### alpha\n\n- **k**: 2\n\n### zeta\n\n- **k**: 1"
+    )
+
+
+def test_export_of_a_direct_null_leaf(ctx):
+    store.write_context({"notes": {"empty": None}})
+
+    assert tools.export_context("notes.empty") == "- **empty**:"
+
+
+def test_export_of_a_missing_path_says_so(ctx):
+    store.write_context({"projects": {}})
+
+    assert tools.export_context("projects.missing") == "Nothing stored at 'projects.missing'"
+
+
+def test_export_never_writes(ctx, monkeypatch):
+    store.write_context({"projects": {"gopher": {"status": "active"}}})
+    before = ctx.read_bytes()
+
+    def refused(*args, **kwargs):
+        raise AssertionError("export must not write")
+
+    monkeypatch.setattr(tools, "write_context", refused)
+    monkeypatch.setattr(store, "write_context", refused)
+    monkeypatch.setattr(store.os, "replace", refused)
+    monkeypatch.setattr(Path, "write_text", refused)
+    monkeypatch.setattr(Path, "write_bytes", refused)
+
+    assert tools.export_context("projects.gopher") == "## gopher\n\n- **status**: active"
+    assert ctx.read_bytes() == before
