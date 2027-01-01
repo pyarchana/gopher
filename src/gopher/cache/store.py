@@ -146,6 +146,30 @@ def flatten(obj: dict, prefix: str = "") -> list[tuple[str, str]]:
     return out
 
 
+def _preview(value: str, match_start: int | None = None, match_len: int = 0) -> str:
+    """Trim *value* to at most MAX_HIT_CHARS, centering around a match when given."""
+    if len(value) <= MAX_HIT_CHARS:
+        return value
+
+    if match_start is None:
+        return value[:MAX_HIT_CHARS] + f"... [{len(value):,} chars total]"
+
+    if match_len >= MAX_HIT_CHARS:
+        start = match_start
+        end = match_start + MAX_HIT_CHARS
+    else:
+        padding = MAX_HIT_CHARS - match_len
+        start = max(0, match_start - padding // 2)
+        end = start + MAX_HIT_CHARS
+        if end > len(value):
+            end = len(value)
+            start = max(0, end - MAX_HIT_CHARS)
+
+    prefix = "..." if start > 0 else ""
+    suffix = "..." if end < len(value) else ""
+    return f"{prefix}{value[start:end]}{suffix} [{len(value):,} chars total]"
+
+
 def search(data: dict, query: str, limit: int) -> tuple[list[dict], int]:
     """Case-insensitive substring search over key paths and values.
 
@@ -164,12 +188,11 @@ def search(data: dict, query: str, limit: int) -> tuple[list[dict], int]:
     hits: list[dict] = []
     for path, value in flatten(data):
         in_key = needle in path.lower()
-        in_value = needle in value.lower()
+        match_start = value.lower().find(needle)
+        in_value = match_start != -1
         if not (in_key or in_value):
             continue
-        shown = value
-        if len(shown) > MAX_HIT_CHARS:
-            shown = shown[:MAX_HIT_CHARS] + f"... [{len(value):,} chars total]"
+        shown = _preview(value, None if in_key else match_start, len(needle))
         hits.append(
             {
                 "key": path,
