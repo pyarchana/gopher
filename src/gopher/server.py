@@ -3,14 +3,11 @@
 import logging
 import sys
 
-from dotenv import load_dotenv
 from fastmcp import FastMCP
 
 from gopher.cache import tools as cache_tools
 from gopher.digest import tools as digest_tools
 from gopher.fetch import tools as fetch_tools
-
-load_dotenv()
 
 mcp = FastMCP("Gopher")
 

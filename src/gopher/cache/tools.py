@@ -3,6 +3,7 @@
 import json
 from datetime import datetime
 
+from gopher.cache import semantic
 from gopher.cache.store import (
     append_diary,
     del_nested,
@@ -39,6 +40,31 @@ def search_context(query: str, limit: int = 20) -> str:
     matches on the value. Returns at most *limit* hits and says how many
     there were in total, so you know when you are seeing a slice."""
     hits, total = search(read_context_raw(), query, limit)
+    return json.dumps(
+        {
+            "query": query,
+            "matches": hits,
+            "shown": len(hits),
+            "total": total,
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
+
+
+def semantic_search_context(query: str, limit: int = 10) -> str:
+    """Find stored facts related in meaning to *query*, closest first.
+
+    Use this when search_context misses because the wording differs, such
+    as "due date" for a fact that says "deadline". Every fact is ranked, so
+    the last hits may be unrelated: judge them by *similarity*, where 1.0 is
+    the closest. Off unless GOPHER_EMBED_MODEL names a local Ollama model."""
+    if limit < 0:
+        raise ValueError("limit must be non-negative")
+    try:
+        hits, total = semantic.search(read_context_raw(), query, limit)
+    except semantic.SemanticSearchUnavailable as exc:
+        return f"Semantic search is unavailable: {exc} Use search_context for a substring search."
     return json.dumps(
         {
             "query": query,
@@ -110,6 +136,7 @@ def register(mcp) -> None:
     """Attach this module's tools to the shared FastMCP instance."""
     mcp.tool()(read_context)
     mcp.tool()(search_context)
+    mcp.tool()(semantic_search_context)
     mcp.tool()(update_context)
     mcp.tool()(delete_context_key)
     mcp.tool()(log_diary)

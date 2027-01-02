@@ -22,6 +22,7 @@ Everything runs locally over stdio. Nothing leaves your machine except GitHub AP
 |---|---|
 | `fetch_github_repo(repo_url)` | Markdown digest of a public repo, tree plus top files |
 | `search_context(query, limit?)` | Find facts whose key or value contains `query` |
+| `semantic_search_context(query, limit?)` | Optional. Find facts related in meaning to `query` |
 | `update_context(key, value)` | Set a value at a dot path, e.g. `projects.gopher.status` |
 | `log_diary(entry, tag?)` | Append a timestamped Markdown entry |
 | `digest_transcript(transcript_path)` | Extract facts from a transcript, merge into the store |
@@ -45,9 +46,38 @@ values. Hits on the key rank above hits on the value, results are capped at
 `limit` (20 by default), and the reply says how many matched in total so you
 can tell when you are seeing a slice.
 
-No embeddings, no index, no extra dependency. On a store of a few hundred
-facts substring matching is enough, and something cleverer can wait for
-evidence that it is not.
+It needs no model, no index and no extra dependency, and on a store of a few
+hundred facts it is usually enough.
+
+### Searching by meaning
+
+Substring search misses a fact that says "deadline" when you ask for "due
+date". `semantic_search_context` ranks facts by meaning instead, using an
+embedding model that runs locally in [Ollama](https://ollama.com). It is off by
+default. To turn it on, pull a model and name it in `.env`, then restart the
+server:
+
+```bash
+ollama pull all-minilm
+```
+
+```
+GOPHER_EMBED_MODEL=all-minilm
+```
+
+```
+semantic_search_context("due date")
+```
+
+Every fact gets a `similarity` score and the closest come first, up to `limit`
+(10 by default). There is always a closest fact, even when nothing is related,
+so check the score.
+
+The first search embeds the whole store. After that only new and changed facts
+are embedded, and deleted ones are dropped. Embeddings are kept in memory until
+the server stops and never written to disk. If Ollama is not running or the
+model is missing, the tool says so and points back to `search_context`, which
+works the same whether this is on or off.
 
 ---
 
@@ -118,6 +148,7 @@ if you prefer that route.
 | `GOPHER_DIGEST_BUDGET` | `40000` | Maximum characters a repo digest may return. Raise it if your client accepts larger tool results, lower it to save context. |
 | `GOPHER_OLLAMA_URL` | `http://localhost:11434/api/generate` | Ollama endpoint. |
 | `GOPHER_OLLAMA_MODEL` | `llama3.2` | Model used for fact extraction. |
+| `GOPHER_EMBED_MODEL` | none | Optional. Embedding model for `semantic_search_context`, which is off when this is unset. |
 
 ---
 
