@@ -95,6 +95,53 @@ For Claude Code, register it once and it is available in every session:
 claude mcp add gopher --scope user -- uv run --no-sync --project /absolute/path/to/gopher gopher
 ```
 
+## Cursor
+
+Create `.cursor/mcp.json` in the Cursor project:
+
+```json
+{
+  "mcpServers": {
+    "gopher": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "--no-sync", "--project", "/absolute/path/to/gopher", "gopher"]
+    }
+  }
+}
+```
+
+See the [Cursor MCP documentation](https://cursor.com/guides/coding-agent-mcp) for more
+details.
+
+## VS Code with GitHub Copilot
+
+For the native Copilot configuration, add this to the global
+`~/.copilot/mcp-config.json`:
+
+```json
+{
+  "mcpServers": {
+    "gopher": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "--no-sync", "--project", "/absolute/path/to/gopher", "gopher"]
+    }
+  }
+}
+```
+
+As a workspace-specific alternative, put the same configuration in `.mcp.json`
+at the workspace root. Enable the `chat.mcp.workspaceRootConfig.enabled` setting
+if VS Code does not offer the workspace-root configuration. See the [VS Code MCP
+documentation](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+for details.
+
+For both clients, replace `/absolute/path/to/gopher` with the actual absolute
+path to your Gopher project, and make sure `uv` is available in the environment
+where the server runs. In Codespaces and other remote environments, use the
+remote environment's paths and installed tools.
+
 ---
 
 ## Configuration
