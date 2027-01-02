@@ -166,6 +166,39 @@ def test_update_context_tool_reports_the_conflict(ctx):
     assert store.read_context_raw() == {"projects": "gopher"}
 
 
+# context key validation (#43)
+
+
+@pytest.mark.parametrize(
+    "key", ["", "   ", ".status", "projects.", "projects..status", "projects. \t.status"]
+)
+@pytest.mark.parametrize("operation", ["update", "delete"])
+def test_invalid_context_key_leaves_store_unchanged(ctx, key, operation):
+    # Even a malformed key already in the store must be left alone.
+    data = {"other": "keep"}
+    store.set_nested(data, key.split("."), "original")
+    store.write_context(data)
+    before = ctx.read_bytes()
+
+    with pytest.raises(ValueError, match=r"projects\.gopher\.status"):
+        if operation == "update":
+            tools.update_context(key, "changed")
+        else:
+            tools.delete_context_key(key)
+
+    assert ctx.read_bytes() == before
+
+
+def test_update_and_delete_nested_context_key(ctx):
+    store.write_context({"projects": {"gopher": {"owner": "Sam"}}})
+    key = "projects.gopher.status"
+    tools.update_context(key, "active")
+    assert store.read_context_raw()["projects"]["gopher"] == {"owner": "Sam", "status": "active"}
+
+    tools.delete_context_key(key)
+    assert store.read_context_raw() == {"projects": {"gopher": {"owner": "Sam"}}}
+
+
 # diary
 
 
@@ -311,6 +344,109 @@ def test_a_long_value_is_trimmed_in_results():
     hits, _ = store.search(data, "essay", limit=20)
     assert len(hits[0]["value"]) < 700
     assert "5,000 chars total" in hits[0]["value"]
+
+
+def test_long_value_match_at_start_omits_only_trailing_text():
+    value = "needle " + ("a" * 2_000)
+    hits, total = store.search({"note": value}, "needle", limit=20)
+    preview = hits[0]["value"]
+
+    assert total == 1
+    assert hits[0]["matched"] == "value"
+    assert preview.startswith("needle ")
+    assert not preview.startswith("...")
+    assert preview.endswith(f"... [{len(value):,} chars total]")
+    assert len(preview) < 700
+
+
+def test_long_value_match_in_middle_is_centered_with_both_markers():
+    before = "a" * 1_000
+    after = "b" * 1_000
+    value = f"{before}TARGET{after}"
+    hits, total = store.search({"note": value}, "target", limit=20)
+    preview = hits[0]["value"]
+
+    assert total == 1
+    assert preview.startswith("...")
+    assert preview.endswith(f"... [{len(value):,} chars total]")
+    assert "TARGET" in preview
+    # Match should sit near the center of the excerpt.
+    excerpt = preview.removeprefix("...").split("... [")[0]
+    assert len(excerpt) == store.MAX_HIT_CHARS
+    match_pos = excerpt.index("TARGET")
+    assert abs((len(excerpt) - match_pos - len("TARGET")) - match_pos) <= 1
+
+
+def test_long_value_match_at_end_omits_only_leading_text():
+    value = ("a" * 2_000) + " tail-marker"
+    hits, total = store.search({"note": value}, "tail-marker", limit=20)
+    preview = hits[0]["value"]
+
+    assert total == 1
+    assert preview.startswith("...")
+    assert preview.endswith(f"tail-marker [{len(value):,} chars total]")
+    assert "... [" not in preview
+    assert len(preview) < 700
+
+
+def test_unusually_long_query_stays_bounded():
+    needle = "q" * (store.MAX_HIT_CHARS + 150)
+    value = ("a" * 300) + needle + ("b" * 300)
+    hits, total = store.search({"note": value}, needle, limit=20)
+    preview = hits[0]["value"]
+
+    assert total == 1
+    assert preview.startswith("...")
+    assert preview.endswith(f"... [{len(value):,} chars total]")
+    excerpt = preview.removeprefix("...").split("... [")[0]
+    assert len(excerpt) == store.MAX_HIT_CHARS
+    assert excerpt == needle[: store.MAX_HIT_CHARS]
+
+
+def test_preview_preserves_original_casing():
+    value = ("x" * 900) + " MiXeDCaSeToken " + ("y" * 900)
+    hits, _ = store.search({"note": value}, "mixedcasetoken", limit=20)
+    assert "MiXeDCaSeToken" in hits[0]["value"]
+
+
+def test_preview_centers_match_after_unicode_case_expansion():
+    # "İ" (U+0130, len 1) lowercases to "i\u0307" (len 2), shifting raw lowered
+    # offsets past the real match position.
+    value = ("İ" * 600) + "TARGET" + ("z" * 600)
+    hits, total = store.search({"note": value}, "target", limit=20)
+    preview = hits[0]["value"]
+
+    assert total == 1
+    assert preview.startswith("...")
+    assert preview.endswith(f"... [{len(value):,} chars total]")
+    assert "TARGET" in preview
+    excerpt = preview.removeprefix("...").split("... [")[0]
+    assert len(excerpt) == store.MAX_HIT_CHARS
+    match_pos = excerpt.index("TARGET")
+    assert abs((len(excerpt) - match_pos - len("TARGET")) - match_pos) <= 1
+
+
+def test_short_value_is_left_alone():
+    value = "Short note with MixedCase needle."
+    hits, total = store.search({"note": value}, "needle", limit=20)
+    assert total == 1
+    assert hits[0]["value"] == value
+
+
+def test_key_match_stays_first_and_starts_at_beginning():
+    long_val = ("a" * 1_000) + " topic " + ("b" * 1_000)
+    data = {
+        "z_topic": long_val,
+        "a_other": long_val,
+    }
+    hits, total = store.search(data, "topic", limit=20)
+
+    assert total == 2
+    assert [h["key"] for h in hits] == ["z_topic", "a_other"]
+    assert [h["matched"] for h in hits] == ["key", "value"]
+    assert hits[0]["value"].startswith("a" * 50)
+    assert hits[1]["value"].startswith("...")
+    assert "topic" in hits[1]["value"]
 
 
 # scoped reads

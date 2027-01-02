@@ -29,6 +29,30 @@ def test_parse_invalid_url():
         parse_repo_url("https://gitlab.com/owner/repo")
 
 
+def test_parse_https_url_preserves_dots():
+    owner, repo = parse_repo_url("https://github.com/example/docs.site")
+    assert owner == "example"
+    assert repo == "docs.site"
+
+
+def test_parse_https_url_trailing_slash_preserves_dots():
+    owner, repo = parse_repo_url("https://github.com/example/docs.site/")
+    assert owner == "example"
+    assert repo == "docs.site"
+
+
+def test_parse_git_ssh_url_preserves_dots():
+    owner, repo = parse_repo_url("git@github.com:example/docs.site.git")
+    assert owner == "example"
+    assert repo == "docs.site"
+
+
+def test_parse_plain_repo_name():
+    owner, repo = parse_repo_url("https://github.com/example/docs")
+    assert owner == "example"
+    assert repo == "docs"
+
+
 # is_ignored
 
 

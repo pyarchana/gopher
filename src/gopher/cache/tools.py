@@ -77,6 +77,16 @@ def semantic_search_context(query: str, limit: int = 10) -> str:
     )
 
 
+def _split_context_key(key: str) -> list[str]:
+    parts = key.split(".")
+    if any(not part.strip() for part in parts):
+        raise ValueError(
+            f"Invalid context key {key!r}. Each section must be nonblank, "
+            "for example 'projects.gopher.status'."
+        )
+    return parts
+
+
 def update_context(key: str, value: str) -> str:
     """Write a value at a dot-notation path (e.g. 'projects.gopher.status').
 
@@ -84,7 +94,7 @@ def update_context(key: str, value: str) -> str:
     data, if a key on the path already holds a value instead of a section,
     or if the final key holds a section that a value would replace. Delete
     the named key first if you meant to change its shape."""
-    keys = key.split(".")
+    keys = _split_context_key(key)
     data = read_context_raw()
     set_nested(data, keys, value)
     write_context(data)
@@ -93,7 +103,7 @@ def update_context(key: str, value: str) -> str:
 
 def delete_context_key(key: str) -> str:
     """Delete a key by dot-notation path (e.g. 'projects.gopher.status')."""
-    keys = key.split(".")
+    keys = _split_context_key(key)
     data = read_context_raw()
     if del_nested(data, keys):
         write_context(data)

@@ -7,6 +7,8 @@ import httpx
 
 from gopher.config import DIGEST_BUDGET
 from gopher.fetch.github import (
+    FILE_CONTENT_CACHE,
+    FileContentCache,
     build_tree_string,
     fetch_file_content,
     fetch_tree,
@@ -68,7 +70,12 @@ def _log_limits(
     log.info("; ".join(parts))
 
 
-def build_digest(repo_url: str, client: httpx.Client, budget: int = DIGEST_BUDGET) -> str:
+def build_digest(
+    repo_url: str,
+    client: httpx.Client,
+    budget: int = DIGEST_BUDGET,
+    cache: FileContentCache | None = FILE_CONTENT_CACHE,
+) -> str:
     """Build the markdown digest using a caller-supplied HTTP client.
 
     Fills *budget* characters, tree first and then files in priority order,
@@ -108,7 +115,14 @@ def build_digest(repo_url: str, client: httpx.Client, budget: int = DIGEST_BUDGE
             break
         try:
             content = fetch_file_content(
-                owner, repo, item["path"], client, max_chars=cap, expected_size=item.get("size")
+                owner,
+                repo,
+                item["path"],
+                client,
+                max_chars=cap,
+                expected_size=item.get("size"),
+                sha=item.get("sha"),
+                cache=cache,
             )
         except Exception as e:
             section = f"### `{item['path']}`\n\n> ⚠️ Could not fetch: {e}"
