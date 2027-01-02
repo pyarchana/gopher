@@ -154,9 +154,25 @@ def build_tree_string(blobs: list[dict], max_chars: int | None = None) -> TreeRe
     kept: list[str] = []
     used = 0
     for i, line in enumerate(lines):
-        if used + len(line) + 1 > max_chars:
-            kept.append(f"... and {len(lines) - i:,} more entries, omitted to fit the digest")
-            return TreeRender("\n".join(kept), i, len(lines))
+        check = used + len(line) if i == len(lines) - 1 else used + len(line) + 1
+        if check > max_chars:
+            notice = f"... and {len(lines) - i:,} more entries, omitted to fit the digest"
+            if used + len(notice) <= max_chars:
+                kept.append(notice)
+                return TreeRender("\n".join(kept), i, len(lines))
+            else:
+                j = i
+                while used != 0:
+                    used = used - 1 - len(kept[-1])
+                    kept.pop()
+                    j = j - 1
+                    up_notice = (
+                        f"... and {len(lines) - j:,} more entries, omitted to fit the digest"
+                    )
+                    if used + len(up_notice) <= max_chars:
+                        kept.append(up_notice)
+                        return TreeRender("\n".join(kept), j, len(lines))
+                return TreeRender("", 0, len(lines))
         kept.append(line)
         used += len(line) + 1
     return TreeRender("\n".join(kept), len(lines), len(lines))

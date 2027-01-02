@@ -312,3 +312,48 @@ def test_a_file_that_comes_back_empty_is_named_in_the_digest():
 
     assert "Could not fetch" in out
     assert "GitHub returned no content" in out
+
+
+def test_exact_fit_build_tree_string():
+    result = github.build_tree_string(_blobs("a.py", "b.py", "c.py"), max_chars=26)
+    assert result.text == "├── a.py\n├── b.py\n└── c.py"
+    assert result.shown == 3
+    assert result.total == 3
+
+
+def test_zero_limit_build_tree_string():
+    result = github.build_tree_string(_blobs("a.py", "b.py", "c.py"), max_chars=0)
+    assert result.text == ""
+    assert result.shown == 0
+    assert result.total == 3
+
+
+def test_short_by_one_build_tree_string():
+    result = github.build_tree_string(
+        _blobs("a.py", "b.py", "c.py", "d.py", "e.py", "f.py", "g.py", "h.py", "i.py", "j.py"),
+        max_chars=88,
+    )
+    assert "and 6 more entries" in result.text
+    assert len(result.text) <= 88
+    assert result.shown == 4
+    assert result.total == 10
+
+
+def test_nested_tree_build_tree_string():
+    result = github.build_tree_string(
+        _blobs(
+            "src/a.py",
+            "src/b.py",
+            "src/c.py",
+            "src/d.py",
+            "src/e.py",
+            "src/f.py",
+            "src/g.py",
+            "src/h.py",
+        ),
+        max_chars=100,
+    )
+    assert len(result.text) <= 100
+    assert "and 5 more entries" in result.text
+    assert result.shown == 4
+    assert result.total == 9
