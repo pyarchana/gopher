@@ -10,6 +10,7 @@ from gopher.cache.store import (
     read_context_raw,
     read_diary_raw,
     search,
+    section_to_markdown,
     set_nested,
     split_entries,
     write_context,
@@ -49,6 +50,39 @@ def search_context(query: str, limit: int = 20) -> str:
         indent=2,
         ensure_ascii=False,
     )
+
+
+def export_context(path: str) -> str:
+    """Export one section of the context store as Markdown.
+
+    Pass a dot path such as 'projects.gopher' to paste project notes into a
+    pull request without copying the whole JSON store. The path is required:
+    an omitted, blank or non-string path is refused before the store is read,
+    so a caller who meant one section never gets the whole store back. Keys
+    are sorted and values are escaped as literal text, and nothing is written."""
+    if not isinstance(path, str):
+        raise ValueError(
+            f"a dot path is required, got {type(path).__name__}. "
+            "Use a dot path such as 'projects.gopher.status'."
+        )
+    if not path.strip():
+        raise ValueError(
+            "a dot path is required, for example 'projects.gopher.status'. "
+            "Exporting the whole store is not supported."
+        )
+    keys = path.split(".")
+    if any(not segment.strip() for segment in keys):
+        raise ValueError(
+            f"{path!r} is not a usable key path: it has an empty segment. "
+            "Use a dot path such as 'projects.gopher.status'."
+        )
+
+    node = read_context_raw()
+    for key in keys:
+        if not isinstance(node, dict) or key not in node:
+            return f"Nothing stored at {path!r}"
+        node = node[key]
+    return section_to_markdown(node, keys[-1])
 
 
 def update_context(key: str, value: str) -> str:
@@ -99,6 +133,7 @@ def read_diary(last_n: int = 10) -> str:
 def register(mcp) -> None:
     """Attach this module's tools to the shared FastMCP instance."""
     mcp.tool()(read_context)
+    mcp.tool()(export_context)
     mcp.tool()(search_context)
     mcp.tool()(update_context)
     mcp.tool()(delete_context_key)

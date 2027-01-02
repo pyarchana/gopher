@@ -184,6 +184,75 @@ def search(data: dict, query: str, limit: int) -> tuple[list[dict], int]:
     return hits[:limit], len(hits)
 
 
+_INLINE_SPECIALS = "\\`*_[]<>|!~&#"
+
+
+def _literal(text: str) -> str:
+    """Escape the characters that would otherwise be read as Markdown.
+
+    Values are literal text, not authored Markdown: a note that says *raw*,
+    [link](x), &copy; or #1 must come back as those characters rather than
+    turning into emphasis, a link, an entity or a heading."""
+    return "".join(f"\\{char}" if char in _INLINE_SPECIALS else char for char in text)
+
+
+def _markdown_key(key) -> str:
+    """A name as literal inline text, with any line break flattened to a space."""
+    return _literal(" ".join(str(key).splitlines()))
+
+
+def _fence(text: str) -> str:
+    """A fence longer than any backtick run inside the text.
+
+    A multiline value goes into a code block so that nothing inside it can
+    become a heading, a list, an entity or a rule, whatever characters it
+    holds. The fence only has to be longer than the longest run it contains."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _markdown_bullet(key, value) -> list[str]:
+    """One value as a bullet.
+
+    A single line stays on the bullet, escaped as literal text. A value with
+    more than one line goes into a fenced code block under it, so its lines
+    are text and never structure; a trailing newline becomes the empty last
+    line of that block."""
+    text = "" if value is None else str(value)
+    head = f"- **{_markdown_key(key)}**:"
+    if "\n" not in text and "\r" not in text:
+        return [f"{head} {_literal(text)}" if text else head]
+    # A lone CR ends a line in GFM, so it is normalised before the value is
+    # split; otherwise "a\nb\r- outside" would put "- outside" at column 0.
+    normalised = text.replace("\r\n", "\n").replace("\r", "\n")
+    fence = _fence(normalised)
+    return [head, f"  {fence}", *(f"  {line}" for line in normalised.split("\n")), f"  {fence}"]
+
+
+def section_to_markdown(node, name: str, level: int = 2) -> str:
+    """Render a stored section as Markdown.
+
+    Values become bullets and sections become headings, and every list is
+    sorted so the same store always exports the same text. The values of a
+    section are written before any of its subsections, so a value can never
+    appear under the previous subsection's heading. Values are literal text
+    and are escaped; nothing is written back."""
+    if not isinstance(node, dict):
+        return "\n".join(_markdown_bullet(name, node))
+
+    values = [key for key in sorted(node) if not isinstance(node[key], dict)]
+    sections = [key for key in sorted(node) if isinstance(node[key], dict)]
+
+    lines = [f"{'#' * min(level, 6)} {_markdown_key(name)}", ""]
+    for key in values:
+        lines.extend(_markdown_bullet(key, node[key]))
+    for key in sections:
+        if lines and lines[-1] != "":
+            lines.append("")
+        lines.append(section_to_markdown(node[key], key, level + 1))
+    return "\n".join(lines)
+
+
 def get_nested(obj: dict, keys: list[str]):
     """Return whatever sits at the dot path, or None if nothing does.
 
