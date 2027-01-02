@@ -2,6 +2,7 @@
 
 import json
 import runpy
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -118,6 +119,19 @@ def test_equal_scores_are_ordered_by_key(ollama):
     assert _keys(_search("due date")) == ["a", "z"]
 
 
+def test_scores_that_round_alike_keep_their_real_order(ollama):
+    """Both are shown as 0.8, but "z" is closer and must not lose to the alphabet."""
+    store.write_context({"a": "one", "z": "two"})
+    vectors = {"when": [1.0, 0.0], "a: one": [0.8, 0.6], "z: two": [0.8002, 0.5997]}
+    ollama.reply = lambda texts: httpx.Response(
+        200, json={"embeddings": [vectors[t] for t in texts]}
+    )
+
+    got = _search("when")
+    assert [(m["key"], m["similarity"]) for m in got["matches"]] == [("z", 0.8), ("a", 0.8)]
+    assert _keys(_search("when", limit=1)) == ["z"]
+
+
 def test_key_paths_are_embedded_as_plain_words(ollama):
     store.write_context({"projects": {"due_date": "friday"}})
     _search("when")
@@ -194,6 +208,27 @@ def test_a_deleted_fact_is_dropped_from_results_and_memory(ollama):
     assert list(semantic._vectors) == ["note: friday"]
 
 
+def test_a_search_is_not_disturbed_by_another_that_finishes_first(ollama):
+    """The second search drops "note" from the cache while the first is waiting."""
+    store.write_context({"note": "friday", "other": "editor"})
+    _search("due date")
+    working = ollama.reply
+
+    def reply_after_another_search(texts):
+        ollama.reply = working
+        tools.delete_context_key("note")
+        with ThreadPoolExecutor(1) as pool:
+            assert _keys(pool.submit(_search, "editor").result()) == ["other"]
+        assert list(semantic._vectors) == ["other: editor"]
+        return working(texts)
+
+    ollama.reply = reply_after_another_search
+    assert _keys(_search("due date")) == ["note", "other"]
+
+    assert _keys(_search("due date")) == ["other"]
+    assert list(semantic._vectors) == ["other: editor"]
+
+
 def test_searching_writes_nothing_to_disk(ollama, tmp_path):
     store.write_context(SAMPLE)
     _search("due date")
@@ -263,6 +298,62 @@ def test_an_unusable_model_points_to_search_context(ollama, reply, reason):
     assert out.startswith("Semantic search is unavailable: ")
     assert reason in out
     assert out.endswith("Use search_context for a substring search.")
+
+
+@pytest.mark.parametrize(
+    "vector",
+    [
+        "[]",
+        "null",
+        "0.5",
+        '"abc"',
+        '{"0": 0.5}',
+        '[0.5, "0.5"]',
+        "[0.5, null]",
+        "[0.5, true]",
+        "[0.5, [0.5]]",
+        "[0.5, NaN]",
+        "[0.5, Infinity]",
+        "[0.5, -Infinity]",
+        "[1e308, 1e308, 1e308, 1e308]",
+        f"[0.5, 1{'0' * 400}]",
+    ],
+    ids=lambda v: v[:30],
+)
+@pytest.mark.parametrize("bad_one", ["query", "fact"])
+def test_an_unusable_embedding_points_to_search_context(ollama, vector, bad_one):
+    store.write_context({"note": "friday"})
+    good = "[0.5, 0.5]"
+    pair = [vector, good] if bad_one == "query" else [good, vector]
+    ollama.reply = lambda _: httpx.Response(200, text=f'{{"embeddings": [{", ".join(pair)}]}}')
+    out = tools.semantic_search_context("due date")
+
+    assert out.startswith("Semantic search is unavailable: ")
+    assert "not a list of finite numbers" in out
+    assert out.endswith("Use search_context for a substring search.")
+    assert semantic._vectors == {}
+
+
+def test_embeddings_of_different_sizes_point_to_search_context(ollama):
+    store.write_context({"note": "friday"})
+    ollama.reply = lambda _: httpx.Response(200, json={"embeddings": [[1.0, 0.0], [1.0]]})
+    out = tools.semantic_search_context("due date")
+
+    assert out.startswith("Semantic search is unavailable: ")
+    assert "not all the same size" in out
+    assert out.endswith("Use search_context for a substring search.")
+
+
+def test_search_recovers_after_the_model_is_replaced(ollama):
+    """Cached vectors no longer fit the query. One search says so, the next works."""
+    store.write_context(SAMPLE)
+    _search("due date")
+    ollama.reply = lambda texts: httpx.Response(
+        200, json={"embeddings": [[*_fake_vector(t), 0.0] for t in texts]}
+    )
+
+    assert "not all the same size" in tools.semantic_search_context("due date")
+    assert _keys(_search("due date"))[0] == "projects.gopher.deadline"
 
 
 def test_search_recovers_once_the_model_is_back(ollama):

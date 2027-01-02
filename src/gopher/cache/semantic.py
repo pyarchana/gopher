@@ -20,6 +20,9 @@ BATCH_SIZE = 64
 #: Keying on the text is what keeps this fresh: a changed fact is a new text,
 #: so its old vector can never be used for it. Held in memory only, so a
 #: deleted fact leaves nothing behind on disk.
+#:
+#: Replaced as a whole and never changed in place, so a search that took a
+#: reference to it can rely on it while another search runs.
 _vectors: dict[str, list[float]] = {}
 
 
@@ -71,10 +74,27 @@ def _request(client: httpx.Client, batch: list[str]) -> list[list[float]]:
     return vectors
 
 
-def _normalise(vector: list[float]) -> list[float]:
-    """Scale to unit length, so a dot product is the cosine similarity."""
-    length = math.hypot(*vector) or 1.0
-    return [x / length for x in vector]
+def _normalise(vector: object) -> list[float]:
+    """Scale to unit length, so a dot product is the cosine similarity.
+
+    Raises SemanticSearchUnavailable for anything but a list of finite
+    numbers. Python reads NaN and Infinity from JSON, and a NaN would put the
+    ranking in an arbitrary order without any error.
+    """
+    try:
+        if not isinstance(vector, list) or not vector:
+            raise TypeError("not a list of numbers")
+        if any(isinstance(x, bool) or not isinstance(x, int | float) for x in vector):
+            raise TypeError("not a number")
+        length = math.hypot(*vector)
+        if not math.isfinite(length):
+            raise ValueError("not finite")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise SemanticSearchUnavailable(
+            f"{EMBED_URL} returned an embedding that is not a list of finite numbers. "
+            f"Check that {EMBED_MODEL!r} is an embedding model."
+        ) from exc
+    return [x / (length or 1.0) for x in vector]
 
 
 def _as_text(path: str, value: str) -> str:
@@ -102,20 +122,38 @@ def search(data: dict, query: str, limit: int) -> tuple[list[dict], int]:
         return [], 0
 
     # Embed only what the last search did not see, and keep only what is still
-    # stored. Nothing is replaced until the model has answered for all of it.
+    # stored. Another search can replace _vectors while the model answers, so
+    # this one works from the cache as it was at the start. Nothing is replaced
+    # until the model has answered for all of it.
+    cached = _vectors
     texts = [_as_text(path, value) for path, value in facts]
-    missing = [t for t in dict.fromkeys(texts) if t not in _vectors]
+    missing = [t for t in dict.fromkeys(texts) if t not in cached]
     target, *fresh = embed([query.strip(), *missing])
-    known = _vectors | dict(zip(missing, fresh, strict=True))
-    _vectors = vectors = {t: known[t] for t in texts}
+    known = cached | dict(zip(missing, fresh, strict=True))
+    vectors = {t: known[t] for t in texts}
+
+    if any(len(v) != len(target) for v in vectors.values()):
+        # The model behind the name can change while the server runs. Start
+        # over on the next search, or this would fail until a restart.
+        _vectors = {}
+        raise SemanticSearchUnavailable(
+            f"the embeddings from {EMBED_MODEL!r} are not all the same size, so they "
+            "cannot be compared. If the model was just replaced, search again."
+        )
+    _vectors = vectors
+
+    ranked = [
+        (sum(a * b for a, b in zip(target, vectors[text], strict=True)), path, value)
+        for (path, value), text in zip(facts, texts, strict=True)
+    ]
+    # Rounded only for display, below. Rounding first would turn close scores
+    # into ties and leave them to the alphabet.
+    ranked.sort(key=lambda r: (-r[0], r[1]))
 
     hits: list[dict] = []
-    for (path, value), text in zip(facts, texts, strict=True):
+    for similarity, path, value in ranked[:limit]:
         shown = value
         if len(shown) > MAX_HIT_CHARS:
             shown = shown[:MAX_HIT_CHARS] + f"... [{len(value):,} chars total]"
-        similarity = sum(a * b for a, b in zip(target, vectors[text], strict=True))
         hits.append({"key": path, "value": shown, "similarity": round(similarity, 3)})
-
-    hits.sort(key=lambda h: (-h["similarity"], h["key"]))
-    return hits[:limit], len(hits)
+    return hits, len(ranked)
