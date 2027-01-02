@@ -38,6 +38,9 @@ def search_context(query: str, limit: int = 20) -> str:
     Case-insensitive substring match. Matches on the key come before
     matches on the value. Returns at most *limit* hits and says how many
     there were in total, so you know when you are seeing a slice."""
+    if limit < 0:
+        raise ValueError("limit must be non-negative")
+
     hits, total = search(read_context_raw(), query, limit)
     return json.dumps(
         {

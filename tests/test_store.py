@@ -454,6 +454,21 @@ def test_search_context_tool_reports_what_it_showed(ctx):
     assert len(got["matches"]) == 5
 
 
+def test_search_context_tool_rejects_negative_limit_and_reports_zero_limit(ctx):
+    store.write_context({f"key{i}": "match me" for i in range(3)})
+
+    with pytest.raises(ValueError, match="limit must be non-negative"):
+        tools.search_context("match", limit=-1)
+
+    zero = json.loads(tools.search_context("match", limit=0))
+    assert zero["shown"] == 0
+    assert zero["total"] == 3
+
+    one = json.loads(tools.search_context("match", limit=1))
+    assert one["shown"] == 1
+    assert one["total"] == 3
+
+
 def test_search_context_beats_reading_the_whole_store(ctx):
     """The reason this phase exists."""
     store.write_context(
