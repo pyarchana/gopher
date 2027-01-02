@@ -5,11 +5,13 @@ import httpx
 from gopher.fetch import github, tools
 
 
-def _make_handler(state: dict, content_calls: list[str]):
+def _make_handler(state: dict, content_calls: list[str], request_urls: list[str] | None = None):
     """Mock GitHub API driven by mutable ``state`` for multi-fetch scenarios."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if request_urls is not None:
+            request_urls.append(path)
         if "/git/trees/" in path:
             blobs = [
                 {
@@ -21,19 +23,32 @@ def _make_handler(state: dict, content_calls: list[str]):
                 for file_path, entry in state["files"].items()
             ]
             return httpx.Response(200, json={"tree": blobs, "truncated": False})
+        if "/git/blobs/" in path:
+            sha = path.split("/git/blobs/", 1)[1]
+            for file_path, entry in state["files"].items():
+                if entry["sha"] == sha:
+                    content_calls.append(file_path)
+                    status = entry.get("status", 200)
+                    if status >= 400:
+                        return httpx.Response(status, content=b"server error")
+                    body = entry.get("response_body", entry["body"])
+                    headers = {"content-type": "application/vnd.github.raw; charset=utf-8"}
+                    if entry.get("headers"):
+                        headers.update(entry["headers"])
+                    return httpx.Response(status, content=body, headers=headers)
+            return httpx.Response(404, content=b"blob not found")
         if "/contents/" in path:
             rel_path = path.split("/contents/", 1)[1]
             content_calls.append(rel_path)
             entry = state["files"][rel_path]
             status = entry.get("status", 200)
-            if status != 200:
+            if status >= 400:
                 return httpx.Response(status, content=b"server error")
             body = entry.get("response_body", entry["body"])
-            return httpx.Response(
-                200,
-                content=body,
-                headers={"content-type": "application/vnd.github.raw; charset=utf-8"},
-            )
+            headers = {"content-type": "application/vnd.github.raw; charset=utf-8"}
+            if entry.get("headers"):
+                headers.update(entry["headers"])
+            return httpx.Response(status, content=body, headers=headers)
         return httpx.Response(200, json=state["meta"])
 
     return handle
@@ -162,3 +177,74 @@ def test_cache_evicts_lru_by_entry_count_and_total_chars_and_scopes_by_repo():
     assert char_cache.get("o", "r", "a") is None
     assert char_cache.get("o", "r", "b") == "b" * 60
     assert char_cache.total_chars == 60
+
+
+def test_fetches_immutable_blob_endpoint_when_sha_is_provided():
+    """Pinning by blob SHA prevents caching newer branch content under an old SHA."""
+    state = {
+        "meta": {"default_branch": "main", "stargazers_count": 1, "language": "Python"},
+        "files": {
+            "app.py": {"sha": "deadbeef1234", "body": b"original immutable blob"},
+        },
+    }
+    cache = github.FileContentCache(max_entries=8, max_chars=100_000)
+    content_calls: list[str] = []
+    request_urls: list[str] = []
+    with httpx.Client(
+        transport=httpx.MockTransport(_make_handler(state, content_calls, request_urls))
+    ) as c:
+        text = github.fetch_file_content(
+            "org",
+            "repo",
+            "app.py",
+            c,
+            sha="deadbeef1234",
+            expected_size=len(b"original immutable blob"),
+            cache=cache,
+        )
+    assert text == "original immutable blob"
+    assert request_urls == ["/repos/org/repo/git/blobs/deadbeef1234"]
+    assert cache.get("org", "repo", "deadbeef1234") == "original immutable blob"
+
+
+def test_http_206_partial_response_never_cached_without_expected_size():
+    """Even when expected_size is None, HTTP 206 / Content-Range responses must not be cached."""
+    cache = github.FileContentCache(max_entries=8, max_chars=100_000)
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                206,
+                content=b"partial chunk",
+                headers={"Content-Range": "bytes 0-12/50"},
+            )
+        return httpx.Response(200, content=b"full content body")
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as c:
+        first = github.fetch_file_content(
+            "org",
+            "repo",
+            "notes.txt",
+            c,
+            expected_size=None,
+            sha="sha-partial-206",
+            cache=cache,
+        )
+        assert first == "partial chunk"
+        assert cache.get("org", "repo", "sha-partial-206") is None
+
+        second = github.fetch_file_content(
+            "org",
+            "repo",
+            "notes.txt",
+            c,
+            expected_size=None,
+            sha="sha-partial-206",
+            cache=cache,
+        )
+        assert second == "full content body"
+        assert calls == 2
+        assert cache.get("org", "repo", "sha-partial-206") == "full content body"

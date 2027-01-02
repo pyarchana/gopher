@@ -171,7 +171,10 @@ def fetch_file_content(
     vanish from a digest without anyone being told.
 
     When *sha* and *cache* are provided, complete decoded file contents are
-    reused by ``(owner, repo, sha)``. Only full, non-error responses that
+    fetched from the immutable Git blob endpoint and reused by
+    ``(owner, repo, sha)`` so branch updates between ``fetch_tree`` and this
+    call cannot poison the cache under the old SHA. Only full HTTP 200
+    responses (never HTTP 206 or ``Content-Range`` partial responses) that
     satisfy *expected_size* are cached; *max_chars* trimming is always
     applied fresh on return so smaller or larger budgets remain accurate.
 
@@ -183,8 +186,13 @@ def fetch_file_content(
         if cached is not None:
             return _trim_content(cached, max_chars)
 
+    url = (
+        f"https://api.github.com/repos/{owner}/{repo}/git/blobs/{sha}"
+        if sha
+        else f"https://api.github.com/repos/{owner}/{repo}/contents/{path}"
+    )
     resp = client.get(
-        f"https://api.github.com/repos/{owner}/{repo}/contents/{path}",
+        url,
         headers=gh_headers(accept="application/vnd.github.raw"),
     )
     resp.raise_for_status()
@@ -195,8 +203,11 @@ def fetch_file_content(
         )
 
     raw = resp.content.decode("utf-8", errors="replace")
-    # Guard against caching truncated/incomplete bodies when tree reported size.
-    if sha and cache is not None and (expected_size is None or len(resp.content) == expected_size):
+    # Never cache partial responses (HTTP 206 / Content-Range) or bodies whose
+    # byte length contradicts the size reported by the tree listing.
+    is_partial = resp.status_code == 206 or any(k.lower() == "content-range" for k in resp.headers)
+    size_ok = expected_size is None or len(resp.content) == expected_size
+    if sha and cache is not None and resp.status_code == 200 and not is_partial and size_ok:
         cache.put(owner, repo, sha, raw)
 
     return _trim_content(raw, max_chars)
